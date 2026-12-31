@@ -17,6 +17,10 @@ NUM_SLOTS = 10
 # Empty slot sentinel is max value of 1023, or 196.9 m after scaling
 LONG_DIST_CAP_M = 195.0
 
+CAR_TYPE_CAR = 7
+CAR_TYPE_TRUCK = -7
+SLOT_TIMEOUT_NS = 500_000_000  # slots refresh at 5 Hz, so this rides out one missed update
+
 
 @dataclass
 class HudObject:
@@ -28,6 +32,16 @@ class HudObject:
   valid: bool
   car_type: int = -1      # 7 = CAR, -7 = TRUCK, -1 = inactive
   rotation: int = -128    # 0 straight, <0 left, >0 right, -128 = inactive
+  ts_nanos: int = 0       # CAN time this slot was last received, 0 = never
+
+  @property
+  def is_truck(self) -> bool:
+    return self.car_type == CAR_TYPE_TRUCK
+
+  def fresh(self, now_nanos: int) -> bool:
+    """Valid and refreshed recently. The tracker keeps a slot's last value forever, so `valid` alone
+    can't tell a car that is there from a camera that stopped sending."""
+    return self.valid and self.ts_nanos > 0 and abs(now_nanos - self.ts_nanos) <= SLOT_TIMEOUT_NS
 
 
 class HudObjectTracker:
@@ -55,6 +69,7 @@ class HudObjectTracker:
     lead_flags = vla["IS_LEAD_CAR"]
     car_types = vla["CAR_TYPE"]
     rotations = vla["ROTATION"]
+    ts_nanos = cp_cam.ts_nanos["HUD_OBJECTS"]["MUX"] if muxes else 0
 
     for mux, oid, ld, yd, lead, ct, rot in zip(muxes, obj_ids, long_dists, lat_dists, lead_flags,
                                                car_types, rotations, strict=True):
@@ -70,6 +85,7 @@ class HudObjectTracker:
           valid=valid,
           car_type=int(ct),
           rotation=int(rot),
+          ts_nanos=ts_nanos,
         )
 
   def snapshot(self) -> list[HudObject]:
@@ -88,7 +104,6 @@ INACTIVE = {
   "LAT_DIST": 204.7,     # max
 }
 
-CAR_TYPE_CAR = 7
 LONG_DIST_MAX_M = 194.0  # keep an active lead below the 196.9 empty sentinel
 LAT_DIST_LIM_M = 204.7   # 12-bit signed @0.1 -> ±204.x m
 
